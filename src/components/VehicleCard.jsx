@@ -1,5 +1,5 @@
 import Icon from "./Icon";
-import VehicleArt from "./VehicleArt";
+import VehiclePhoto from "./VehiclePhoto";
 import { inr } from "../utils/format";
 
 const fuelIcon = { Electric: "bolt", Petrol: "fuel", Diesel: "fuel" };
@@ -15,11 +15,7 @@ export default function VehicleCard({
   return (
     <article className="vehicle-card">
       <div className={`vehicle-art ${vehicle.color}`}>
-        {vehicle.image ? (
-          <img src={vehicle.image} alt={vehicle.name} className="vehicle-photo" loading="lazy" />
-        ) : (
-          <VehicleArt type={vehicle.type} color={vehicle.color} />
-        )}
+        <VehiclePhoto vehicle={vehicle} />
 
         <span className="vehicle-badge">{vehicle.type}</span>
         {vehicle.mine && <span className="vehicle-badge vehicle-badge-right is-mine">Your listing</span>}

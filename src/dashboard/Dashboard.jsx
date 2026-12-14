@@ -4,6 +4,7 @@ import Icon from "../components/Icon";
 import { useDemo } from "../hooks/useDemo";
 import { addDaysISO, todayISO } from "../utils/format";
 import "./Dashboard.css";
+import "./Extras.css";
 
 // Sidebar is described as data, then rendered with .map() - adding a page
 // means adding one line here.
@@ -14,7 +15,7 @@ const sections = [
     items: [
       { label: "Find a Vehicle", to: "find-vehicle", icon: "search" },
       { label: "Nearby Map", to: "nearby-map", icon: "map" },
-      { label: "Ride Pooling", to: "carpool", icon: "users" },
+      { label: "Ride Pooling", to: "carpool", icon: "users", badge: "rides" },
     ],
   },
   {
@@ -53,7 +54,7 @@ export default function Dashboard() {
   const bellRef = useRef(null);
   const navigate = useNavigate();
   const { pathname } = useLocation();
-  const { user, userInitials, mode, setMode, signOut, conversations, hostRequests, bookings, verification } = useDemo();
+  const { user, userInitials, mode, setMode, signOut, conversations, hostRequests, bookings, verification, driverRequests, rideBookings } = useDemo();
 
   // Derive current page title from pathname (e.g. "/dashboard/nearby-map" → "Nearby Map")
   const routeKey = pathname.replace(/^\/dashboard\/?/, "");
@@ -82,14 +83,21 @@ export default function Dashboard() {
     (b) => b.status === "Confirmed" && b.start <= addDaysISO(todayISO(), 3),
   );
 
+  const rideToApprove = driverRequests.filter((r) => r.status === "Pending");
+  const ridesToPay = rideBookings.filter((r) => r.status === "Confirmed" && r.payment?.status === "unpaid");
+  const rentalsToPay = bookings.filter((b) => b.status === "Confirmed" && b.payment?.status === "unpaid");
+
   const notifications = [
+    rideToApprove.length && { icon: "users", text: `${rideToApprove.length} ride request${rideToApprove.length > 1 ? "s" : ""} need your approval`, to: "/dashboard/carpool?tab=trips" },
+    ridesToPay.length && { icon: "wallet", text: `Approved! Pay for ${ridesToPay[0].ride.from} → ${ridesToPay[0].ride.to}`, to: "/dashboard/carpool?tab=trips" },
+    rentalsToPay.length && { icon: "wallet", text: `${rentalsToPay[0].vehicle} was accepted. Pay to confirm`, to: "/dashboard/history" },
     pending.length && { icon: "key", text: `${pending.length} booking request${pending.length > 1 ? "s" : ""} waiting for you`, to: "/dashboard/my-vehicles" },
     unread && { icon: "message", text: `${unread} unread message${unread > 1 ? "s" : ""}`, to: "/dashboard/messages" },
     soon.length && { icon: "calendar", text: `${soon[0].vehicle} pickup coming up`, to: "/dashboard/history" },
     !verification.identity && { icon: "shield", text: "Verify your identity to book faster", to: "/dashboard/profile" },
   ].filter(Boolean);
 
-  const badges = { requests: pending.length, unread };
+  const badges = { requests: pending.length, unread, rides: rideToApprove.length + ridesToPay.length };
 
   function handleLogout() {
     signOut();

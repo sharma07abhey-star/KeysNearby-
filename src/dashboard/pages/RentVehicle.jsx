@@ -5,7 +5,7 @@ import Field from "../../components/form/Field";
 import Icon from "../../components/Icon";
 import PageHeader from "../../components/PageHeader";
 import { useToast } from "../../components/useToast";
-import VehicleArt from "../../components/VehicleArt";
+import VehiclePhoto from "../../components/VehiclePhoto";
 import { useDemo } from "../../hooks/useDemo";
 import { useForm } from "../../hooks/useForm";
 import { addDaysISO, inr, prettyDate, todayISO } from "../../utils/format";
@@ -69,7 +69,7 @@ export default function RentVehicle() {
       setConfirming(false);
       toast({
         title: "Request sent ✅",
-        message: `The owner will confirm soon · ${vehicle.name} · ${prettyDate(form.values.start)} → ${prettyDate(form.values.end)}`,
+        message: `Pay after the owner accepts · ${vehicle.name} · ${prettyDate(form.values.start)} → ${prettyDate(form.values.end)}`,
       });
       navigate("/dashboard/history");
     }
@@ -99,7 +99,7 @@ export default function RentVehicle() {
         <div className="stack">
           <section className="panel flush">
             <div className={`vehicle-art vehicle-art--hero ${vehicle.color}`}>
-              {vehicle.image ? <img src={vehicle.image} alt={vehicle.name} className="vehicle-photo" /> : <VehicleArt type={vehicle.type} color={vehicle.color} />}
+              <VehiclePhoto vehicle={vehicle} showCredit />
               <button
                 type="button"
                 className={`fav-button${favorites.includes(vehicle.id) ? " is-on" : ""}`}
@@ -177,7 +177,7 @@ export default function RentVehicle() {
           )}
 
           <button type="submit" className="btn btn-primary btn-block" disabled={saving}>Request booking</button>
-          <small className="muted center">You won't be charged yet — payments are not part of this demo.</small>
+          <small className="muted center">You won't be charged yet. Pay securely (UPI, card or netbanking) once the owner accepts.</small>
         </form>
       </div>
 

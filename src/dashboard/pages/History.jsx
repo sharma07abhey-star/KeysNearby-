@@ -4,6 +4,7 @@ import ActivityRow from "../../components/ActivityRow";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import Icon from "../../components/Icon";
 import PageHeader from "../../components/PageHeader";
+import PaymentModal from "../../components/PaymentModal";
 import { useToast } from "../../components/useToast";
 import { useActivity } from "../../hooks/useActivity";
 import { useDemo } from "../../hooks/useDemo";
@@ -17,19 +18,26 @@ const TABS = [
 ];
 
 export default function History() {
-  const { cancelBooking, cancelRideBooking, bookings, hostRequests, rideBookings, loadAll } = useDemo();
+  const { cancelBooking, cancelRideBooking, completePayment, bookings, hostRequests, rideBookings, loadAll } = useDemo();
   const activity = useActivity();
   const toast = useToast();
   const [tab, setTab] = useState("all");
   const [target, setTarget] = useState(null);
+  const [payTarget, setPayTarget] = useState(null);
 
   // Re-fetch on mount so status changes made by a host (accept/decline) show up
   useEffect(() => { loadAll(); }, [loadAll]);
 
   const items = tab === "all" ? activity : activity.filter((a) => a.kind === tab);
   const spent = bookings.filter((b) => b.status !== "Cancelled").reduce((s, b) => s + b.total, 0)
-    + rideBookings.reduce((s, r) => s + r.total, 0);
+    + rideBookings.filter((r) => r.status === "Pending" || r.status === "Confirmed").reduce((s, r) => s + r.total, 0);
   const earned = hostRequests.filter((r) => r.status === "Accepted").reduce((s, r) => s + r.payout, 0);
+
+  async function handlePaid(result) {
+    const ok = await completePayment(result);
+    if (ok && result.method !== "cash") toast({ title: "Payment received", message: `${inr(result.amount)} paid.` });
+    return ok;
+  }
 
   async function confirmCancel() {
     if (target.kind === "ride") await cancelRideBooking(target.id);
@@ -59,6 +67,16 @@ export default function History() {
       <div className="activity-list">
         {items.map((item) => (
           <ActivityRow key={item.id} item={item}>
+            {item.paid && <span className="status status-accepted">Paid</span>}
+            {item.payable && (
+              <button
+                type="button"
+                className="btn btn-primary btn-xs"
+                onClick={() => setPayTarget({ kind: item.kind === "ride" ? "ride" : "rental", refId: item.id, amount: item.total, title: item.title, subtitle: item.detail, allowCash: item.kind === "ride" })}
+              >
+                Pay now
+              </button>
+            )}
             {(item.status === "Confirmed" || item.status === "Pending") && (item.kind === "booking" || item.kind === "ride") && (
               <button type="button" className="link-btn danger" onClick={() => setTarget(item)}>Cancel</button>
             )}
@@ -73,6 +91,8 @@ export default function History() {
           </div>
         )}
       </div>
+
+      <PaymentModal target={payTarget} onClose={() => setPayTarget(null)} onPaid={handlePaid} />
 
       <ConfirmDialog
         open={!!target}

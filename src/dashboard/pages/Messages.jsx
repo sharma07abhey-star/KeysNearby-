@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import Icon from "../../components/Icon";
 import PageHeader from "../../components/PageHeader";
 import { useDemo } from "../../hooks/useDemo";
@@ -18,7 +18,8 @@ function autoReply(text) {
 }
 
 export default function Messages() {
-  const { conversations, sendMessage, receiveMessage, markRead } = useDemo();
+  const { conversations, sendMessage, receiveMessage, markRead, rides, rideBookings } = useDemo();
+  const groups = rides.filter((r) => r.mine || rideBookings.some((b) => b.rideId === r.id && b.status === "Confirmed"));
   const [params, setParams] = useSearchParams();
   const [draft, setDraft] = useState("");
   const [typing, setTyping] = useState(false);
@@ -55,7 +56,19 @@ export default function Messages() {
 
       <section className={`messages${selectedId && person ? " chat-open" : ""}`}>
         <aside className="conversation-list" aria-label="Conversations">
-          {conversations.length === 0 && <p className="muted pad">No conversations yet.</p>}
+          {groups.length > 0 && <span className="list-title">Ride groups</span>}
+          {groups.map((r) => (
+            <Link key={r.id} className="conversation" to={`/dashboard/carpool?tab=trips&room=${r.id}`}>
+              <span className="avatar"><Icon name="users" size={16} /></span>
+              <span className="conversation-text">
+                <strong>{r.from} → {r.to}</strong>
+                <small>{r.date} · {r.time}</small>
+                <em>Group chat with driver &amp; co-riders</em>
+              </span>
+            </Link>
+          ))}
+          {groups.length > 0 && conversations.length > 0 && <span className="list-title">Vehicle owners</span>}
+          {conversations.length === 0 && groups.length === 0 && <p className="muted pad">No conversations yet.</p>}
           {conversations.map((c) => {
             const last = c.messages[c.messages.length - 1];
             return (

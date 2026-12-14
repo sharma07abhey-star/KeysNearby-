@@ -9,7 +9,7 @@
  * only contains { id, name, email, phone, location, verification }.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useDispatch } from "react-redux";
 import cretaImg from "../assets/car_hyundai_creta.jpg";
 import cityImg from "../assets/car_honda_city.jpg";
@@ -20,11 +20,12 @@ import {
   createConversation,
   createFavorite,
   createHostRequest,
+  createPayment,
   createRide,
   createRideBooking,
+  createRideMessage,
   deleteBooking,
   deleteFavorite,
-  deleteRideBooking,
   deleteVehicle,
   getBookings,
   getConversations,
@@ -40,10 +41,12 @@ import {
   updateConversation,
   updateHostRequest,
   updateRide,
+  updateRideBooking,
   updateUser,
   updateVehicle as patchVehicle,
   createVehicle as postVehicle,
 } from "../services/api";
+import { DEFAULT_ORIGIN, getBrowserLocation, haversineKm, lookupPlace, resolvePlace, reverseGeocode, roundKm } from "../services/geo";
 import { pushToast } from "../store/uiSlice";
 import { initials } from "../utils/format";
 import { hasOverlap } from "../utils/dates";
@@ -64,7 +67,7 @@ const IMAGE_MAP = {
 function resolveImage(value) {
   if (!value) return null;
   // Already a blob/data URL (freshly uploaded photo) — pass through
-  if (value.startsWith("blob:") || value.startsWith("data:")) return value;
+  if (/^(blob:|data:|https?:\/\/)/.test(value)) return value;
   return IMAGE_MAP[value] ?? null;
 }
 
@@ -111,6 +114,19 @@ async function downscalePhoto(file) {
   });
 }
 
+// ── Where "near me" is measured from ─────────────────────────────────────────
+function readStoredOrigin() {
+  try {
+    const o = JSON.parse(localStorage.getItem("knOrigin") || "null");
+    return o && Number.isFinite(o.lat) && Number.isFinite(o.lng) ? o : null;
+  } catch {
+    return null;
+  }
+}
+
+const withMine = (list, uid) => list.map((r) => ({ ...r, mine: String(r.driverId) === String(uid) }));
+const ACTIVE = ["Pending", "Confirmed"];
+
 // ── Provider ─────────────────────────────────────────────────────────────────
 export function DemoProvider({ children }) {
   const dispatch = useDispatch();
@@ -144,7 +160,9 @@ export function DemoProvider({ children }) {
   const [favRecords, setFavRecords] = useState([]);   // full DB records
   const [conversations, setConversations] = useState([]);
   const [rides, setRides] = useState([]);
-  const [rideBookings, setRideBookings] = useState([]);
+  const [rideBookings, setRideBookings] = useState([]);       // seats I asked for (I'm the passenger)
+  const [driverRequests, setDriverRequests] = useState([]);   // seat requests on rides I drive
+  const [origin, setOriginState] = useState(readStoredOrigin);
   const [earningsHistory, setEarningsHistory] = useState([3200, 4100, 5200, 4800, 6400]);
 
   // Keep a stable ref to userId for callbacks
@@ -154,6 +172,78 @@ export function DemoProvider({ children }) {
   // Keep a stable ref to conversations so appendMessage can read latest without stale closure
   const conversationsRef = useRef([]);
   useEffect(() => { conversationsRef.current = conversations; }, [conversations]);
+
+  // ── "Near me": GPS if the person allowed it, else their profile area, else Ludhiana ──
+  const profileOrigin = useMemo(() => {
+    const p = user?.location ? lookupPlace(user.location) : null;
+    return p ? { lat: p.lat, lng: p.lng, label: user.location, source: "profile" } : null;
+  }, [user?.location]);
+  const effectiveOrigin = origin ?? profileOrigin ?? DEFAULT_ORIGIN;
+
+  const setOrigin = useCallback((o) => {
+    setOriginState(o);
+    try {
+      if (o) localStorage.setItem("knOrigin", JSON.stringify(o));
+      else localStorage.removeItem("knOrigin");
+    } catch {
+      /* private mode: the choice just won't persist */
+    }
+  }, []);
+
+  // Throws a friendly Error when GPS is blocked/unavailable; callers show it.
+  const locateMe = useCallback(async () => {
+    const pos = await getBrowserLocation();
+    const label = (await reverseGeocode(pos)) || "Your location";
+    const o = { lat: pos.lat, lng: pos.lng, label, source: "gps" };
+    setOrigin(o);
+    return o;
+  }, [setOrigin]);
+
+  // Distances are always measured live from the current origin.
+  const vehiclesNear = useMemo(
+    () =>
+      vehicles.map((v) =>
+        Number.isFinite(v.lat) && Number.isFinite(v.lng)
+          ? { ...v, distance: roundKm(haversineKm(effectiveOrigin, v)) }
+          : v,
+      ),
+    [vehicles, effectiveOrigin],
+  );
+
+  // ── Quiet background refresh: approvals, requests and payments show up without a reload ──
+  const refreshQuiet = useCallback(async () => {
+    const uid = userIdRef.current;
+    if (!uid) return;
+    try {
+      const [r, mine, asDriver, bk, hr] = await Promise.all([
+        getRides(),
+        getRideBookings({ userId: uid }),
+        getRideBookings({ driverId: uid }),
+        getBookings({ userId: uid }),
+        getHostRequests({ ownerId: uid }),
+      ]);
+      setRides(withMine(r.data, uid));
+      setRideBookings(mine.data);
+      setDriverRequests(asDriver.data);
+      setBookings(bk.data);
+      setHostRequests(hr.data);
+    } catch {
+      /* a failed poll is fine; the next one retries */
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!userId) return undefined;
+    const tick = () => {
+      if (!document.hidden) refreshQuiet();
+    };
+    const timer = setInterval(tick, 8000);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, [userId, refreshQuiet]);
 
   // ── Session restore on mount ───────────────────────────────────────────────
   // Requirement 1: fetch user from API if knUserId is in localStorage.
@@ -231,6 +321,7 @@ export function DemoProvider({ children }) {
       let fetchedRequests = [];
       let fetchedConvos = [];
       let fetchedRideBookings = [];
+      let fetchedDriverReqs = [];
       let fetchedFavs = [];
       let fetchedEarnings = [3200, 4100, 5200, 4800, 6400];
 
@@ -240,6 +331,7 @@ export function DemoProvider({ children }) {
           { data: fetchedRequests },
           { data: fetchedConvos },
           { data: fetchedRideBookings },
+          { data: fetchedDriverReqs },
           { data: fetchedFavs },
           fetchedEarnings,
         ] = await Promise.all([
@@ -247,6 +339,7 @@ export function DemoProvider({ children }) {
           getHostRequests({ ownerId: currentUid }),
           getConversations({ userId: currentUid }),
           getRideBookings({ userId: currentUid }),
+          getRideBookings({ driverId: currentUid }),
           getFavorites({ userId: currentUid }),
           getEarningsHistory(currentUid),
         ]);
@@ -260,12 +353,8 @@ export function DemoProvider({ children }) {
           mine: String(v.ownerId) === String(currentUid),
         })),
       );
-      setRides(
-        fetchedRides.map((r) => ({
-          ...r,
-          mine: String(r.driverId) === String(currentUid),
-        })),
-      );
+      setRides(withMine(fetchedRides, currentUid));
+      setDriverRequests(fetchedDriverReqs);
       setBookings(fetchedBookings);
       setHostRequests(fetchedRequests);
       setConversations(fetchedConvos);
@@ -307,6 +396,7 @@ export function DemoProvider({ children }) {
     setHostRequests([]);
     setConversations([]);
     setRideBookings([]);
+    setDriverRequests([]);
     setFavRecords([]);
     setFavorites([]);
     // Reload public data
@@ -389,6 +479,20 @@ export function DemoProvider({ children }) {
 
     const id = `veh-${crypto.randomUUID()}`;
     const ownerDisplayName = user?.name || "You";
+
+    // Put the vehicle on the real map: look up the address, else a spot near the owner.
+    let spot = null;
+    try {
+      spot = await resolvePlace(vehicle.location);
+    } catch {
+      /* geocoder unreachable: fall back below */
+    }
+    if (!spot) {
+      spot = {
+        lat: effectiveOrigin.lat + (Math.random() - 0.5) * 0.01,
+        lng: effectiveOrigin.lng + (Math.random() - 0.5) * 0.01,
+      };
+    }
     const payload = {
       id,
       ...vehicle,
@@ -396,14 +500,14 @@ export function DemoProvider({ children }) {
       name: `${vehicle.brand} ${vehicle.model}`.trim(),
       rating: 0,
       trips: 0,
-      distance: 0.3,
+      lat: spot.lat,
+      lng: spot.lng,
       color: "blue",
       image: imageData,
       owner: ownerDisplayName,     // used by FindVehicle search haystack
       ownerName: ownerDisplayName, // used by RentVehicle / ensureConversation
       ownerId: userId,
       available: true,
-      pos: { x: 30 + Math.random() * 40, y: 30 + Math.random() * 40 },
     };
     try {
       const created = await postVehicle(payload);
@@ -653,8 +757,29 @@ export function DemoProvider({ children }) {
   }
 
   // ── Ride pooling ──────────────────────────────────────────────────────────
-  // Requirement 2: no "mine" stored in DB — driverId drives it
+  // How a shared ride works here:
+  //   1. Driver publishes a ride (seats, price).
+  //   2. A passenger REQUESTS seats -> booking status "Pending". Seats are NOT taken yet.
+  //   3. The driver APPROVES (status "Confirmed", seats are deducted) or DECLINES.
+  //   4. Once approved: phone numbers + group chat unlock for everyone on the ride,
+  //      and the passenger can pay (UPI / card / netbanking) or choose cash.
+  // json-server rule: never store null in a field ending in "Id" - leave it out instead.
+
+  const rideSystemMessage = useCallback((rideId, text) => {
+    createRideMessage({
+      id: `msg-${crypto.randomUUID()}`,
+      rideId,
+      system: true,
+      text,
+      createdAt: new Date().toISOString(),
+    }).catch(() => {});
+  }, []);
+
   async function addRide(ride) {
+    if (!user?.phone) {
+      toast({ type: "error", title: "Add your mobile number first", message: "Passengers need a way to reach you. Add it in Profile." });
+      return null;
+    }
     const id = `ride-${crypto.randomUUID()}`;
     const payload = {
       ...ride,
@@ -662,12 +787,15 @@ export function DemoProvider({ children }) {
       rating: 5,
       trips: 0,
       verified: verification.identity,
-      driverName: user?.name || ride.driver,
+      driverName: user.name,
       driverId: userId,
+      driverPhone: user.phone,
+      seatsTotal: ride.seats,
     };
     try {
       const created = await createRide(payload);
       setRides((current) => [{ ...created, mine: true }, ...current]);
+      rideSystemMessage(id, `${user.name} created this ride group. Passengers appear here once you approve them.`);
       return created;
     } catch (err) {
       toast({ type: "error", title: "Couldn't publish ride", message: err.message });
@@ -675,10 +803,14 @@ export function DemoProvider({ children }) {
     }
   }
 
-  // Requirement 7: create booking first, then PATCH seats from fresh server read.
-  // If PATCH fails, delete the booking to keep consistency.
-  async function joinRide(rideId, seatCount = 1) {
-    // Read the ride fresh from the server
+  // Passenger asks for seats. Returns the pending booking, or null.
+  async function requestRide(rideId, seatCount = 1, note = "") {
+    if (!userId) return null;
+    if (!user?.phone) {
+      toast({ type: "error", title: "Add your mobile number first", message: "The driver and co-riders need to reach you once approved. Add it in Profile." });
+      return null;
+    }
+
     let freshRide;
     try {
       freshRide = await getRide(rideId);
@@ -686,77 +818,162 @@ export function DemoProvider({ children }) {
       toast({ type: "error", title: "Couldn't load ride", message: err.message });
       return null;
     }
-
+    if (freshRide.driverId && String(freshRide.driverId) === String(userId)) {
+      toast({ type: "error", title: "That's your own ride" });
+      return null;
+    }
     if (freshRide.seats < seatCount) {
       toast({ type: "error", title: "Not enough seats", message: "Someone just took the last seats." });
       return null;
     }
+    try {
+      const { data: mine } = await getRideBookings({ userId, rideId });
+      if (mine.some((b) => ACTIVE.includes(b.status))) {
+        toast({ type: "info", title: "You've already requested this ride", message: "Check My rides for its status." });
+        return null;
+      }
+    } catch (err) {
+      toast({ type: "error", title: "Couldn't check your requests", message: err.message });
+      return null;
+    }
 
-    const id = `rb-${crypto.randomUUID()}`;
-    const bookingPayload = {
-      id,
+    const payload = {
+      id: `rb-${crypto.randomUUID()}`,
       rideId,
+      ...(freshRide.driverId ? { driverId: freshRide.driverId } : {}),
       seatCount,
       total: freshRide.price * seatCount,
+      status: "Pending",
+      note: note.trim().slice(0, 240),
       ride: { ...freshRide },
       userId,
+      passengerName: user.name,
+      passengerPhone: user.phone,
+      createdAt: new Date().toISOString(),
+      payment: { status: "unpaid" },
     };
-
-    // Step 1: create the booking
-    let created;
     try {
-      created = await createRideBooking(bookingPayload);
+      const created = await createRideBooking(payload);
       setRideBookings((current) => [created, ...current]);
+      return created;
     } catch (err) {
-      toast({ type: "error", title: "Couldn't book seat", message: err.message });
+      toast({ type: "error", title: "Couldn't send request", message: err.message });
       return null;
     }
-
-    // Step 2: PATCH ride seats using fresh count
-    const newSeats = freshRide.seats - seatCount;
-    try {
-      await updateRide(rideId, { seats: newSeats });
-      setRides((current) =>
-        current.map((r) => (String(r.id) === String(rideId) ? { ...r, seats: newSeats } : r)),
-      );
-    } catch (err) {
-      // Seat update failed — delete the booking for consistency
-      deleteRideBooking(created.id).catch(() => {});
-      setRideBookings((current) => current.filter((b) => b.id !== created.id));
-      toast({ type: "error", title: "Booking reversed — seats couldn't be updated", message: err.message });
-      return null;
-    }
-
-    return created;
   }
 
-  // Requirement 7: same care for cancellation
+  // Driver approves or declines a passenger. Returns true on success.
+  async function respondToRideRequest(bookingId, accept) {
+    const req = driverRequests.find((b) => b.id === bookingId);
+    if (!req) return false;
+
+    if (!accept) {
+      try {
+        await updateRideBooking(bookingId, { status: "Declined", respondedAt: new Date().toISOString() });
+        setDriverRequests((cur) => cur.map((b) => (b.id === bookingId ? { ...b, status: "Declined" } : b)));
+        return true;
+      } catch (err) {
+        toast({ type: "error", title: "Couldn't decline request", message: err.message });
+        return false;
+      }
+    }
+
+    // Approve: re-read the ride so two approvals can't oversell the seats.
+    let freshRide;
+    try {
+      freshRide = await getRide(req.rideId);
+    } catch (err) {
+      toast({ type: "error", title: "Couldn't load ride", message: err.message });
+      return false;
+    }
+    if (freshRide.seats < req.seatCount) {
+      toast({ type: "error", title: "Not enough seats left", message: `Only ${freshRide.seats} seat${freshRide.seats === 1 ? "" : "s"} remain. Decline this request or free a seat.` });
+      return false;
+    }
+    try {
+      await updateRideBooking(bookingId, { status: "Confirmed", respondedAt: new Date().toISOString() });
+    } catch (err) {
+      toast({ type: "error", title: "Couldn't approve request", message: err.message });
+      return false;
+    }
+    const newSeats = freshRide.seats - req.seatCount;
+    try {
+      await updateRide(req.rideId, { seats: newSeats });
+    } catch (err) {
+      await updateRideBooking(bookingId, { status: "Pending" }).catch(() => {});
+      toast({ type: "error", title: "Approval reversed", message: `Seats couldn't be updated. ${err.message}` });
+      return false;
+    }
+    setDriverRequests((cur) => cur.map((b) => (b.id === bookingId ? { ...b, status: "Confirmed" } : b)));
+    setRides((cur) => cur.map((r) => (String(r.id) === String(req.rideId) ? { ...r, seats: newSeats } : r)));
+    rideSystemMessage(req.rideId, `${req.passengerName} joined the ride (${req.seatCount} seat${req.seatCount > 1 ? "s" : ""}).`);
+    return true;
+  }
+
+  // Passenger withdraws a pending request or leaves an approved ride.
   async function cancelRideBooking(bookingId) {
     const booking = rideBookings.find((b) => b.id === bookingId);
     if (!booking) return;
+    const wasConfirmed = booking.status === "Confirmed";
+    const paidOnline = booking.payment?.status === "paid";
+    const payment = paidOnline ? { ...booking.payment, status: "refund_pending" } : booking.payment;
 
-    // Step 1: delete the booking
     try {
-      await deleteRideBooking(bookingId);
-      setRideBookings((current) => current.filter((b) => b.id !== bookingId));
+      await updateRideBooking(bookingId, { status: "Cancelled", cancelledAt: new Date().toISOString(), ...(payment ? { payment } : {}) });
+      setRideBookings((cur) => cur.map((b) => (b.id === bookingId ? { ...b, status: "Cancelled", payment } : b)));
     } catch (err) {
       toast({ type: "error", title: "Couldn't cancel ride", message: err.message });
       return;
     }
 
-    // Step 2: restore seats using fresh server read
+    if (wasConfirmed) {
+      try {
+        const freshRide = await getRide(booking.rideId);
+        const restored = Math.min(freshRide.seats + booking.seatCount, freshRide.seatsTotal ?? Infinity);
+        await updateRide(booking.rideId, { seats: restored });
+        setRides((cur) => cur.map((r) => (String(r.id) === String(booking.rideId) ? { ...r, seats: restored } : r)));
+      } catch (err) {
+        toast({ type: "error", title: "Seats may not be fully restored", message: err.message });
+      }
+      rideSystemMessage(booking.rideId, `${booking.passengerName || "A passenger"} left the ride.`);
+    }
+    if (paidOnline) {
+      toast({ type: "info", title: "Refund requested", message: "Your online payment will be refunded to the original method." });
+    }
+  }
+
+  // ── Payments ──────────────────────────────────────────────────────────────
+  // Called by <PaymentModal> AFTER the server has verified the payment signature.
+  // Saves a receipt and marks the booking as paid. Returns true/false.
+  async function completePayment(info) {
+    const summary = {
+      status: info.method === "cash" ? "cash" : "paid",
+      method: info.method,
+      gateway: info.gateway,
+      amount: info.amount,
+      paidAt: new Date().toISOString(),
+      ...(info.paymentId ? { txnId: info.paymentId } : {}),
+      ...(info.orderId ? { orderId: info.orderId } : {}),
+    };
     try {
-      const freshRide = await getRide(booking.rideId);
-      const restoredSeats = freshRide.seats + booking.seatCount;
-      await updateRide(booking.rideId, { seats: restoredSeats });
-      setRides((current) =>
-        current.map((r) =>
-          String(r.id) === String(booking.rideId) ? { ...r, seats: restoredSeats } : r,
-        ),
-      );
+      await createPayment({
+        id: info.paymentId ? `pay-${info.paymentId}` : `pay-${crypto.randomUUID()}`,
+        userId,
+        kind: info.kind,
+        refId: info.refId,
+        ...summary,
+      });
+      if (info.kind === "ride") {
+        await updateRideBooking(info.refId, { payment: summary });
+        setRideBookings((cur) => cur.map((b) => (b.id === info.refId ? { ...b, payment: summary } : b)));
+      } else {
+        await updateBooking(info.refId, { payment: summary });
+        setBookings((cur) => cur.map((b) => (b.id === info.refId ? { ...b, payment: summary } : b)));
+      }
+      return true;
     } catch (err) {
-      // Seats couldn't be restored — log a toast but the booking is already deleted
-      toast({ type: "error", title: "Seats may not be fully restored", message: err.message });
+      toast({ type: "error", title: "Couldn't save your receipt", message: `${err.message} Payment ref: ${info.paymentId || "n/a"}` });
+      return false;
     }
   }
 
@@ -768,7 +985,10 @@ export function DemoProvider({ children }) {
     authReady,
     mode,
     verification,
-    vehicles,
+    vehicles: vehiclesNear,
+    origin: effectiveOrigin,
+    setOrigin,
+    locateMe,
     status,
     loadError,
     bookings,
@@ -777,8 +997,10 @@ export function DemoProvider({ children }) {
     conversations,
     rides,
     rideBookings,
+    driverRequests,
     earningsHistory,
     loadAll,
+    refreshQuiet,
     loadVehicles,
     signIn,
     signOut,
@@ -797,8 +1019,11 @@ export function DemoProvider({ children }) {
     markRead,
     ensureConversation,
     addRide,
-    joinRide,
+    requestRide,
+    joinRide: requestRide, // old name, kept so nothing else breaks
+    respondToRideRequest,
     cancelRideBooking,
+    completePayment,
     processPhoto,
   };
 

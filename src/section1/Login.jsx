@@ -58,7 +58,7 @@ export default function Login() {
             email: values.email.trim(),
             password: values.password,
             phone: "",
-            location: "Koramangala, Bengaluru",
+            location: "Ludhiana, Punjab",
             verification: { email: true, phone: false, identity: false, licence: false },
           });
           signIn(newUser);
@@ -94,7 +94,7 @@ export default function Login() {
           email: "abhey@example.com",
           password: "demo123",
           phone: "",
-          location: "Koramangala, Bengaluru",
+          location: "Ludhiana, Punjab",
           verification: { email: true, phone: false, identity: false, licence: false },
         });
         signIn(created);

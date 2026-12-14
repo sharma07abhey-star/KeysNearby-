@@ -117,7 +117,7 @@ function RenterStats({ bookings, favorites, vehicles, rideBookings }) {
       <Stat icon="calendar" label="Upcoming trips" value={upcoming} tone="blue" />
       <Stat icon="car" label="Available nearby" value={nearby} tone="cyan" />
       <Stat icon="heart" label="Saved vehicles" value={favorites.length} tone="rose" />
-      <Stat icon="users" label="Shared rides" value={rideBookings.length} tone="green" />
+      <Stat icon="users" label="Shared rides" value={rideBookings.filter((r) => r.status === "Confirmed").length} tone="green" />
     </div>
   );
 }

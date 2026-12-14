@@ -4,7 +4,7 @@ import ConfirmDialog from "../../components/ConfirmDialog";
 import Icon from "../../components/Icon";
 import PageHeader from "../../components/PageHeader";
 import { useToast } from "../../components/useToast";
-import VehicleArt from "../../components/VehicleArt";
+import VehiclePhoto from "../../components/VehiclePhoto";
 import { useDemo } from "../../hooks/useDemo";
 import { useHostStats } from "../../hooks/useHostStats";
 import { inr, prettyDate } from "../../utils/format";
@@ -141,7 +141,7 @@ function ListingRow({ vehicle, onDelete }) {
   return (
     <article className="listing-row">
       <div className={`listing-thumb vehicle-art ${vehicle.color}`}>
-        {vehicle.image ? <img src={vehicle.image} alt={vehicle.name} className="vehicle-photo" /> : <VehicleArt type={vehicle.type} color={vehicle.color} />}
+        <VehiclePhoto vehicle={vehicle} />
       </div>
       <div className="listing-info">
         <h3>{vehicle.name}</h3>

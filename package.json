@@ -3,13 +3,15 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "dev": "concurrently -k -n api,app -c yellow,cyan \"npm run api\" \"vite\"",
+    "dev": "concurrently -k -n api,pay,app -c yellow,magenta,cyan \"npm run api\" \"npm run pay\" \"vite\"",
     "start": "npm run dev",
     "dev:app": "vite",
     "build": "vite build",
     "reset-db": "node scripts/seed.js",
     "api": "json-server --watch db.json --port 3001 --delay 400",
-    "dev:all": "npm run dev"
+    "dev:all": "npm run dev",
+    "pay": "node server/payments.mjs",
+    "check": "vite build"
   },
   "dependencies": {
     "@reduxjs/toolkit": "^2.8.2",
@@ -19,7 +21,8 @@
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
     "react-redux": "^9.2.0",
-    "react-router-dom": "^7.18.4"
+    "react-router-dom": "^7.18.4",
+    "leaflet": "^1.9.4"
   },
   "devDependencies": {
     "concurrently": "^10.0.6",

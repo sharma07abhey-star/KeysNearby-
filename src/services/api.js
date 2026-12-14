@@ -205,3 +205,50 @@ export async function getEarningsHistory(userId) {
   const res = await http.get("/earningsHistory", { params: { userId } });
   return res.data[0]?.data || [3200, 4100, 5200, 4800, 6400];
 }
+
+// ── Ride bookings: approval flow ──────────────────────────────────────────────
+
+export async function getRideBooking(id) {
+  const res = await http.get(`/rideBookings/${id}`);
+  return res.data;
+}
+
+export async function updateRideBooking(id, patch) {
+  const res = await http.patch(`/rideBookings/${id}`, patch);
+  return res.data;
+}
+
+// ── Ride group chat (one row per message, so two people sending at once never overwrite each other) ──
+
+export async function getRideMessages(params = {}, { signal } = {}) {
+  const res = await http.get("/rideMessages", { params, signal });
+  return list(res);
+}
+
+export async function createRideMessage(message) {
+  const res = await http.post("/rideMessages", message);
+  return res.data;
+}
+
+// ── Payments (receipts) ───────────────────────────────────────────────────────
+
+export async function getPayments(params = {}) {
+  const res = await http.get("/payments", { params });
+  return list(res);
+}
+
+export async function createPayment(payment) {
+  try {
+    const res = await http.post("/payments", payment);
+    return res.data;
+  } catch (err) {
+    // The Razorpay webhook may already have saved this receipt (same id). That's fine.
+    try {
+      const existing = await http.get(`/payments/${encodeURIComponent(payment.id)}`);
+      if (existing.data) return existing.data;
+    } catch {
+      /* really failed */
+    }
+    throw err;
+  }
+}

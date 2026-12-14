@@ -7,7 +7,8 @@ Rent a vehicle from someone nearby, list your own, or share a ride and split the
 
 ```bash
 npm install
-npm run dev        # Starts both API (port 3001) & Vite (port 5173)
+npm run reset-db   # regenerate demo data (already done in this zip)
+npm run dev        # API (3001) + payments (8788) + Vite (5173)
 ```
 Click **"Explore with a demo account"** on the login page for an instant tour.
 
@@ -20,6 +21,33 @@ Click **"Explore with a demo account"** on the login page for an instant tour.
 | **Ride pooling** | BlaBlaCar-style search (from / to / date, swap, women-only), ride timeline cards, request seats, offer a ride with a fair-fare cap |
 | **KeyBot (AI)** | Floating assistant on every page: finds vehicles, quotes prices, searches rides, explains policies, estimates host income, deep-links into the app |
 | **Extras** | Nearby map with radius, messages with auto-replies, notifications, safety checklist + trusted contact, profile verification, feedback, help centre |
+
+## New: ride approval, group chat, real maps, payments
+
+**Ride pooling flow** (Ride pooling -> *My rides*)
+1. A passenger sends a **seat request** (with an optional note). Seats are not taken yet.
+2. The **driver approves or declines** in *My rides*. Approving re-checks the seat count so a ride can't be oversold.
+3. Once approved, the **driver, and every approved passenger, can see each other's phone numbers** (Call / WhatsApp buttons) and use the **ride group chat** (also listed in Messages). Pending people see nothing.
+4. The passenger **pays** (UPI / card / netbanking) or picks cash. Leaving an approved, paid ride marks a refund as pending.
+Status changes show up on their own (the app refreshes every 8 s; chat every 3 s).
+
+Try it: sign in as `abhey@example.com` (a request on *your* ride waits for you; your request on Aarav's ride waits for him). In a private window sign in as `aarav@example.com` and approve it. All demo passwords: `demo123`.
+
+**Maps**: Leaflet + OpenStreetMap data (standard OSM tiles, darkened with CSS), no API key. Nearby page uses your GPS (or a city chip), draws a radius, and routes you to a vehicle with road distance and time (OSRM). The offer-a-ride form previews the real route and fills in distance/duration. Place search uses Nominatim. All of it lives in `src/services/geo.js`; swap providers there. Set `VITE_MAP_TILES_URL` for your own tiles in production.
+
+**Payments** (`server/payments.mjs`, port 8788, started by `npm run dev`)
+- Without keys: a built-in **demo gateway** with the same order -> pay -> signed-verify steps. Test UPI: any valid ID; `fail@upi` is declined. Test card: `4111 1111 1111 1111`.
+- With `RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` in `.env`: real Razorpay Checkout, **UPI first** (UPI app, QR or UPI ID), then cards, netbanking, wallets.
+  1. Copy `.env.example` to `.env`, paste your **Test Mode** keys (`rzp_test_...`) from Razorpay Dashboard -> Account & Settings -> API Keys, restart `npm run dev`.
+  2. The payment window says "Razorpay · test mode". In the UPI box use `success@razorpay` (passes) or `failure@razorpay` (fails).
+  3. When ready for real money, complete Razorpay KYC, generate **Live** keys (`rzp_live_...`) and swap them in.
+- Safety rules the server enforces: the amount comes from the database, the browser cannot change it. A payment only counts after (a) the HMAC signature is valid, (b) Razorpay itself confirms the payment is captured (manual-capture accounts are captured automatically), (c) it belongs to the order we created. Which booking was paid is read from the Razorpay order, not from the browser.
+- **Webhook** (optional but recommended): `POST /api/payments/webhook`. Set `RAZORPAY_WEBHOOK_SECRET`, expose the server with a public URL, and subscribe to `payment.captured`. Then a payment is saved even if the customer closes the tab before the app records it. It is idempotent.
+- Before real launch: add real login, and payouts to hosts/drivers (Razorpay Route).
+
+**Nearby map**: if nothing is listed within the chosen radius (for example your GPS is far from the demo data in Ludhiana), the map shows the nearest listings with a banner and a "Jump to the demo area" button. Your own listings appear tagged "Yours". If tiles can't load it shows a notice (pins and routes still work). If you see "API key required" on the map, `VITE_MAP_TILES_URL` in your `.env` points at a provider that needs a key: add the key or delete that line. GPS needs `localhost` or `https`.
+
+**Photos**: the four bundled photos are real. For every other vehicle the app finds a real photo of that model on Wikimedia Commons (credited under the photo) and falls back to the drawn silhouette if offline.
 
 ## Syllabus map (Front End Engineering-II, PE-II)
 
@@ -51,4 +79,4 @@ If the proxy is unreachable the app silently falls back to the offline engine.
 
 ## Notes
 
-This is a front-end prototype: data lives in memory (a refresh resets bookings), login is simulated, and payments are not connected.
+This is a prototype: json-server has no real authentication (phone-number privacy is enforced in the UI only), login is simulated, and `npm run reset-db` restores the demo data. Seed phone numbers are fake on purpose.
